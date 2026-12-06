@@ -217,8 +217,18 @@ const ownerColor = (d, own) => { const top = Object.entries(own || {}).sort((a, 
 // ---------------- SEASON (the original page, plus the week recap and new game cards) ----------------
 export function Season({ view, me }) {
   const d = useDerived(view);
-  const { state, teams, summaries, projections, season, earnedByTeam, scheduleFetchedAt, valuation } = view;
+  const { state, teams, summaries, projections, season, earnedByTeam, scheduleFetchedAt, scoreSync, valuation } = view;
   const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState(null);
+  const syncNow = async () => {
+    setSyncing(true); setSyncMsg(null);
+    let r;
+    try { r = await (await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json(); }
+    catch { r = { ok: false }; }
+    setSyncing(false);
+    setSyncMsg(r.ok ? { ok: true, text: r.skipped ? "✓ Already synced in the last 2 min" : `✓ Synced${r.source ? ` via ${r.source}` : ""}` } : { ok: false, text: "⚠ Couldn't reach the score feeds — showing the last good scores" });
+    setTimeout(() => setSyncMsg(null), 8000);
+  };
   const [wkSel, setWkSel] = useState(null);
   const [onlyMine, setOnlyMine] = useState(false);
   const [meme, setMeme] = useState(null); // "loss" (Bills) or a GROUP_MEMES group id
@@ -297,11 +307,16 @@ export function Season({ view, me }) {
     <div className="pad">
       <div className="statline">
         <span>pot <b>{fmt$(pot)}</b>{nowWeek ? <> · now: <b>{nowWeek.label}</b></> : null}</span>
-        <button disabled={syncing} onClick={async () => { setSyncing(true); await fetch("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {}); setSyncing(false); }}>
-          {syncing ? "Syncing…" : "Sync scores now"}
-        </button>
+        <span className="syncbox">
+          {syncMsg && <span className={syncMsg.ok ? "syncmsg" : "syncmsg bad"} role="status">{syncMsg.text}</span>}
+          <button disabled={syncing} onClick={syncNow}>{syncing ? "Syncing…" : "Sync scores now"}</button>
+        </span>
       </div>
-      <p className="dim">Scores sync from ESPN every hour (last pull {scheduleFetchedAt ? new Date(scheduleFetchedAt).toLocaleString() : "—"}). Projected = banked so far + the engine's re-simulated remaining season, re-fit to real results.</p>
+      <p className="dim">
+        Scores sync every hour (last pull {scheduleFetchedAt ? new Date(scheduleFetchedAt).toLocaleString() : "—"}{scoreSync?.source ? ` via ${scoreSync.source}` : ""}).
+        {scoreSync?.ok === false && <span className="syncwarn"> ⚠ Last try {new Date(scoreSync.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} failed — retrying in 10 min.</span>}
+        {" "}Projected = banked so far + the engine's re-simulated remaining season, re-fit to real results.
+      </p>
 
       <h2>🏆 Standings</h2>
       <div className="tablewrap"><table className="tbl">

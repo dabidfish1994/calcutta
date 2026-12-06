@@ -11,7 +11,7 @@ import { fileURLToPath } from "url";
 import { TEAMS, TEAM_IDS } from "../engine/teams.js";
 import { valuate, VALUATION_VERSION, winProb, HFA } from "../engine/sim.js";
 import { fetchStandings } from "../engine/fetch-standings.js";
-import { fetchAndCache } from "../engine/fetch-schedule.js";
+import { fetchAndCache, recordsFromSchedule } from "../engine/fetch-schedule.js";
 import { loadProfiles, resolveProfile } from "../engine/payouts.js";
 import { fetchOdds } from "../engine/fetch-odds.js";
 
@@ -440,6 +440,7 @@ function view() {
     summaries: gs.groups,
     earnedByTeam: gs.earnedByTeam,
     scheduleFetchedAt: schedule?.fetchedAt || null,
+    scoreSync,
     undoLabel: undoStack.length ? undoStack[undoStack.length - 1].label ?? null : null,
     scoringProfile: { active: profiles.active, label: profiles.profiles[profiles.active]?.label || profiles.active, options: Object.fromEntries(Object.entries(profiles.profiles).map(([k, v]) => [k, v.label])) },
     payoutProfile: resolveProfile(profiles),
@@ -498,15 +499,22 @@ wss.on("connection", (ws, req) => {
 
 // ---------- background: auto score sync + revaluation ----------
 let revaluing = false;
+// What the last score pull did — shown on the site so a broken feed can't go unnoticed again.
+let scoreSync = { at: schedule?.fetchedAt || null, ok: null, source: schedule?.source || null, error: null, lastOkAt: schedule?.fetchedAt || null };
+let retryTimer = null;
 async function syncScores({ force = false } = {}) {
   try {
     const before = schedule ? schedule.games.filter(g => g.final).length : -1;
-    schedule = await fetchAndCache();
+    schedule = await fetchAndCache({ full: force });
     const after = schedule.games.filter(g => g.final).length;
+    scoreSync = { at: schedule.fetchedAt, ok: true, source: schedule.source, error: null, espnError: schedule.espnError || null, lastOkAt: schedule.fetchedAt };
     try {
       nflStandings = await fetchStandings();
-      fs.writeFileSync(DATA("standings-2026.json"), JSON.stringify(nflStandings, null, 1));
-    } catch (e) { console.error("standings fetch failed:", e.message); }
+    } catch (e) {
+      console.error("standings fetch failed, rebuilding records from scores:", e.message);
+      nflStandings = recordsFromSchedule(schedule.games, nflStandings);
+    }
+    fs.writeFileSync(DATA("standings-2026.json"), JSON.stringify(nflStandings, null, 1));
     // Recompute when the code version OR any valuation input (lines, odds, active profile) changed.
     const effective = JSON.stringify([
       (() => { try { return JSON.parse(fs.readFileSync(DATA("win-totals-2026.json"), "utf8")); } catch { return null; } })(),
@@ -529,9 +537,13 @@ async function syncScores({ force = false } = {}) {
       }
     }
     broadcast();
-    return { ok: true, finals: after };
+    return { ok: true, finals: after, source: schedule.source };
   } catch (e) {
     console.error("sync failed:", e.message);
+    scoreSync = { ...scoreSync, at: new Date().toISOString(), ok: false, error: e.message };
+    // don't sit on a failure for a whole hour
+    if (!retryTimer) retryTimer = setTimeout(() => { retryTimer = null; syncScores(); }, 10 * 60 * 1000);
+    broadcast();
     return { ok: false, error: e.message };
   }
 }
@@ -785,7 +797,7 @@ app.get("/api/meme/:id", (req, res) => {
 
 app.post("/api/sync", async (req, res) => {
   if (isAdmin(req)) return res.json(await syncScores({ force: !!req.body?.force }));
-  if (Date.now() - lastPublicSync < 120e3) return res.json({ ok: true, skipped: true });
+  if (Date.now() - lastPublicSync < 120e3) return res.json({ ok: scoreSync.ok !== false, skipped: true, source: scoreSync.source, error: scoreSync.error });
   lastPublicSync = Date.now();
   res.json(await syncScores());
 });

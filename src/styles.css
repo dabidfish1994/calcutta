@@ -227,6 +227,9 @@ details[open].upnext summary::before { content: "▾ "; }
 
 /* tables */
 .statline { display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: .5rem; }
+.syncbox { display: inline-flex; align-items: center; gap: .6rem; flex-wrap: wrap; justify-content: flex-end; }
+.syncmsg { font-size: .8rem; color: var(--green); }
+.syncmsg.bad, .syncwarn { color: var(--amber); }
 .tbl { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .tbl th { text-align: left; font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); padding: .35rem .4rem; border-bottom: 2px solid var(--cardinal); }
 .tbl td { padding: .42rem .4rem; border-bottom: 1px solid var(--line); }

@@ -1,14 +1,20 @@
 // Live NFL standings from ESPN's public standings API: playoff seed "if the season ended today",
 // streak, point differential, division record. Used for the playoff picture and team pages.
 import { TEAMS } from "./teams.js";
+import { getJson } from "./fetch-schedule.js";
 
 const YEAR = 2026;
-const URL = `https://site.api.espn.com/apis/v2/sports/football/nfl/standings?season=${YEAR}`;
+// Same data on two ESPN hosts — if one blocks us, the other usually doesn't.
+const URLS = ["site.api.espn.com", "site.web.api.espn.com"].map(h => `https://${h}/apis/v2/sports/football/nfl/standings?season=${YEAR}`);
 
 export async function fetchStandings() {
-  const res = await fetch(URL);
-  if (!res.ok) throw new Error(`ESPN standings ${res.status}`);
-  const json = await res.json();
+  let json = null;
+  const errors = [];
+  for (const url of URLS) {
+    try { json = await getJson(url); break; }
+    catch (e) { errors.push(`${new URL(url).host} ${e.message}`); }
+  }
+  if (!json) throw new Error(`ESPN standings: ${errors.join(", ")}`);
   const teams = {};
   for (const conf of json.children || []) {
     for (const e of conf.standings?.entries || []) {
