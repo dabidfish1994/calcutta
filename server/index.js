@@ -11,7 +11,7 @@ import { fileURLToPath } from "url";
 import { TEAMS, TEAM_IDS } from "../engine/teams.js";
 import { valuate, VALUATION_VERSION, winProb, HFA } from "../engine/sim.js";
 import { fetchStandings } from "../engine/fetch-standings.js";
-import { fetchAndCache, recordsFromSchedule } from "../engine/fetch-schedule.js";
+import { fetchAndCache, fetchNflverse, recordsFromSchedule } from "../engine/fetch-schedule.js";
 import { loadProfiles, resolveProfile } from "../engine/payouts.js";
 import { fetchOdds } from "../engine/fetch-odds.js";
 
@@ -440,7 +440,7 @@ function view() {
     summaries: gs.groups,
     earnedByTeam: gs.earnedByTeam,
     scheduleFetchedAt: schedule?.fetchedAt || null,
-    scoreSync,
+    scoreSync: { ...scoreSync, backup: backupCheck },
     undoLabel: undoStack.length ? undoStack[undoStack.length - 1].label ?? null : null,
     scoringProfile: { active: profiles.active, label: profiles.profiles[profiles.active]?.label || profiles.active, options: Object.fromEntries(Object.entries(profiles.profiles).map(([k, v]) => [k, v.label])) },
     payoutProfile: resolveProfile(profiles),
@@ -547,9 +547,21 @@ async function syncScores({ force = false } = {}) {
     return { ok: false, error: e.message };
   }
 }
+// Prove the free backup feed still works from this server, before the day we need it (dry run, nothing saved).
+let backupCheck = null;
+async function checkBackup() {
+  try {
+    const { games } = await fetchNflverse(schedule);
+    const regular = games.filter(g => g.seasontype === 2 && TEAMS[g.home] && TEAMS[g.away]).length;
+    backupCheck = { at: new Date().toISOString(), ok: regular === 272, finals: games.filter(g => g.final).length, error: regular === 272 ? null : `${regular} of 272 games` };
+  } catch (e) {
+    backupCheck = { at: new Date().toISOString(), ok: false, error: e.message };
+  }
+  if (!backupCheck.ok) console.error("nflverse backup check failed:", backupCheck.error);
+}
 setInterval(() => syncScores(), 60 * 60 * 1000); // hourly during the season
-setInterval(() => refreshOdds(), 24 * 60 * 60 * 1000); // futures from ESPN daily
-syncScores().then(() => refreshOdds()); // on boot: schedule + valuation, then live odds — zero manual steps
+setInterval(() => { refreshOdds(); checkBackup(); }, 24 * 60 * 60 * 1000); // futures from ESPN daily + backup health
+syncScores().then(() => refreshOdds()).then(() => checkBackup()); // on boot: schedule + valuation, then live odds — zero manual steps
 
 // ---------- actions ----------
 const MIN_OPEN = 50;
